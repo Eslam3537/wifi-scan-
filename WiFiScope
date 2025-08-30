@@ -1,0 +1,180 @@
+import json
+import subprocess
+import time
+import csv
+from colorama import Fore, init
+from datetime import datetime
+
+# Initialize colors
+init(autoreset=True)
+
+previous_ssids = set()
+
+def scan_wifi():
+    """Scan available Wi-Fi networks via Termux API"""
+    try:
+        result = subprocess.check_output(["termux-wifi-scaninfo"])
+        return json.loads(result)
+    except Exception as e:
+        print(Fore.RED + f"Error scanning Wi-Fi: {e}")
+        return []
+
+def signal_bars(rssi):
+    """Convert RSSI to signal bars"""
+    try:
+        rssi = int(rssi)
+        if rssi >= -60:
+            return "📶📶📶📶"
+        elif rssi >= -70:
+            return "📶📶📶"
+        elif rssi >= -80:
+            return "📶📶"
+        else:
+            return "📶"
+    except:
+        return "?"
+
+def display_networks(networks, mode="all", sort_by="signal", detailed=True):
+    """Display Wi-Fi networks with colors and filters"""
+    global previous_ssids
+
+    now = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    print(f"\n⏱️ Scan Time: {now}")
+    print("📡 Available Wi-Fi Networks:\n")
+    print("-" * 80)
+
+    if sort_by == "signal":
+        networks.sort(key=lambda x: x.get("rssi", -999), reverse=True)
+    elif sort_by == "name":
+        networks.sort(key=lambda x: x.get("ssid", ""))
+
+    new_ssids = set()
+    for net in networks:
+        ssid = net.get("ssid", "")
+        rssi = net.get("rssi", "N/A")
+        caps = net.get("capabilities", "")
+
+        # Hidden network
+        hidden = False
+        if ssid.strip() == "":
+            ssid = Fore.MAGENTA + "[Hidden Network]"
+            hidden = True
+
+        # WPS detection
+        wps = "WPS" in caps.upper()
+        color = Fore.GREEN if wps else Fore.RED
+
+        # Security detection
+        if "WPA3" in caps.upper():
+            sec_type = "WPA3"
+        elif "WPA2" in caps.upper():
+            sec_type = "WPA2"
+        elif "WEP" in caps.upper():
+            sec_type = "WEP"
+        else:
+            sec_type = "Open"
+
+        # Apply filter
+        if mode == "wps" and not wps:
+            continue
+        if mode == "hidden" and not hidden:
+            continue
+        if mode == "open" and sec_type != "Open":
+            continue
+        if mode == "wpa" and sec_type not in ["WPA2", "WPA3"]:
+            continue
+
+        bars = signal_bars(rssi)
+
+        if detailed:
+            print(f"{color}SSID: {ssid:<25} | Signal: {bars} ({rssi} dBm) | WPS: {'Yes' if wps else 'No '} | Security: {sec_type}")
+        else:
+            print(f"{color}SSID: {ssid:<25} | Signal: {bars}")
+
+        new_ssids.add(ssid)
+
+    print("-" * 80)
+    print(Fore.CYAN + f"✅ Total Networks Found: {len(networks)}")
+
+    # Detect new networks
+    new_detected = new_ssids - previous_ssids
+    for ss in new_detected:
+        print(Fore.YELLOW + f"🆕 New network detected: {ss}")
+
+    previous_ssids = new_ssids
+
+def save_results(networks, filename="wifi_results.json", filetype="json"):
+    """Save results to JSON, TXT or CSV"""
+    try:
+        if filetype == "json":
+            with open(filename, "w", encoding="utf-8") as f:
+                json.dump(networks, f, indent=4, ensure_ascii=False)
+        elif filetype == "txt":
+            with open(filename, "w", encoding="utf-8") as f:
+                for net in networks:
+                    f.write(f"SSID: {net.get('ssid','')} | RSSI: {net.get('rssi')} | Security: {net.get('capabilities')}\n")
+        elif filetype == "csv":
+            with open(filename, "w", newline="", encoding="utf-8") as f:
+                writer = csv.writer(f)
+                writer.writerow(["SSID", "RSSI", "Security"])
+                for net in networks:
+                    writer.writerow([net.get("ssid",""), net.get("rssi"), net.get("capabilities")])
+        print(Fore.CYAN + f"✅ Results saved to {filename}")
+    except Exception as e:
+        print(Fore.RED + f"❌ Error saving file: {e}")
+
+def main():
+    while True:
+        print("\n🔧 Main Menu:")
+        print("1) Show all networks (detailed)")
+        print("2) Show WPS only")
+        print("3) Show hidden only")
+        print("4) Show open networks only")
+        print("5) Show WPA2/WPA3 only")
+        print("6) Save results (JSON)")
+        print("7) Save results (TXT)")
+        print("8) Save results (CSV)")
+        print("9) Auto-refresh every 5 sec")
+        print("10) Quick mode (compact view)")
+        print("0) Exit")
+
+        choice = input("➡️ Your choice: ")
+
+        if choice == "0":
+            break
+
+        networks = scan_wifi()
+        if not networks:
+            continue
+
+        if choice == "1":
+            display_networks(networks, "all", "signal", True)
+        elif choice == "2":
+            display_networks(networks, "wps", "signal", True)
+        elif choice == "3":
+            display_networks(networks, "hidden", "signal", True)
+        elif choice == "4":
+            display_networks(networks, "open", "signal", True)
+        elif choice == "5":
+            display_networks(networks, "wpa", "signal", True)
+        elif choice == "6":
+            save_results(networks, "wifi_results.json", "json")
+        elif choice == "7":
+            save_results(networks, "wifi_results.txt", "txt")
+        elif choice == "8":
+            save_results(networks, "wifi_results.csv", "csv")
+        elif choice == "9":
+            try:
+                while True:
+                    networks = scan_wifi()
+                    display_networks(networks, "all", "signal", True)
+                    time.sleep(5)
+            except KeyboardInterrupt:
+                print(Fore.YELLOW + "\n⏹️ Auto-refresh stopped")
+        elif choice == "10":
+            display_networks(networks, "all", "signal", False)
+        else:
+            print(Fore.RED + "❌ Invalid choice!")
+
+if __name__ == "__main__":
+    main()
